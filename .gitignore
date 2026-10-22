@@ -1,6 +1,37 @@
+# Dependencies
 node_modules/
-dist/
-coverage/
+.pnpm-store/
+vendor/
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+
+# Build output and generated files
+dist/
+build/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+# Logs and temporary files
+logs/
+*.log
+npm-debug.log*
+tmp/
+temp/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local AI/cloud tool configuration
+.claude/
+.cloud/
+.cloudfiles/
+mcp.json
