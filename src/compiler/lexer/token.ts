@@ -1,16 +1,27 @@
-
 export type TokenType =
   | "LET"
   | "RETURN"
+  | "IF"
+  | "ELSE"
   | "IDENTIFIER"
   | "INTEGER"
   | "EQUALS"
+  | "EQUAL_EQUAL"
+  | "BANG_EQUAL"
+  | "LESS"
+  | "LESS_EQUAL"
+  | "GREATER"
+  | "GREATER_EQUAL"
   | "PLUS"
   | "MINUS"
   | "STAR"
   | "SLASH"
   | "SEMICOLON"
-  | "EOF";
+  | "EOF"
+  | "LPAREN"
+  | "RPAREN"
+  | "LBRACE"
+  | "RBRACE";
 
 export interface Token {
   type: TokenType;

@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "vitest run",
-    "dev": "tsx src/index.ts",
+    "dev": "tsx src/compiler/index.ts",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [],

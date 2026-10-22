@@ -4,11 +4,27 @@ import type { Token, TokenType } from "./token.js";
 const KEYWORDS: Record<string, TokenType> = {
   let: "LET",
   return: "RETURN",
+  if: "IF",
+  else: "ELSE",
+};
+
+const SYMBOLS: Record<string, TokenType> = {
+  "=": "EQUALS",
+  "+": "PLUS",
+  "-": "MINUS",
+  "*": "STAR",
+  "/": "SLASH",
+  ";": "SEMICOLON",
+  "(": "LPAREN",
+  ")": "RPAREN",
+  "{": "LBRACE",
+  "}": "RBRACE",
+  "<": "LESS",
+  ">": "GREATER",
 };
 
 export function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
-
   let position = 0;
   let line = 1;
   let column = 1;
@@ -16,7 +32,6 @@ export function tokenize(source: string): Token[] {
   while (position < source.length) {
     const char = source[position]!;
 
-    // Ignore whitespace.
     if (/\s/.test(char)) {
       if (char === "\n") {
         line++;
@@ -24,7 +39,6 @@ export function tokenize(source: string): Token[] {
       } else {
         column++;
       }
-
       position++;
       continue;
     }
@@ -32,7 +46,6 @@ export function tokenize(source: string): Token[] {
     const tokenLine = line;
     const tokenColumn = column;
 
-    // Read identifiers and keywords.
     if (/[a-zA-Z_]/.test(char)) {
       const start = position;
 
@@ -45,19 +58,16 @@ export function tokenize(source: string): Token[] {
       }
 
       const value = source.slice(start, position);
-      const type = KEYWORDS[value] ?? "IDENTIFIER";
 
       tokens.push({
-        type,
+        type: KEYWORDS[value] ?? "IDENTIFIER",
         value,
         line: tokenLine,
         column: tokenColumn,
       });
-
       continue;
     }
 
-    // Read integer literals.
     if (/[0-9]/.test(char)) {
       const start = position;
 
@@ -75,19 +85,30 @@ export function tokenize(source: string): Token[] {
         line: tokenLine,
         column: tokenColumn,
       });
-
       continue;
     }
 
-    // Recognize single-character symbols.
-    const SYMBOLS: Record<string, TokenType> = {
-      "=": "EQUALS",
-      "+": "PLUS",
-      "-": "MINUS",
-      "*": "STAR",
-      "/": "SLASH",
-      ";": "SEMICOLON",
+    const pair = char + (source[position + 1] ?? "");
+    const twoCharacterOperators: Record<string, TokenType> = {
+      "==": "EQUAL_EQUAL",
+      "!=": "BANG_EQUAL",
+      "<=": "LESS_EQUAL",
+      ">=": "GREATER_EQUAL",
     };
+
+    const pairType = twoCharacterOperators[pair];
+
+    if (pairType !== undefined) {
+      tokens.push({
+        type: pairType,
+        value: pair,
+        line: tokenLine,
+        column: tokenColumn,
+      });
+      position += 2;
+      column += 2;
+      continue;
+    }
 
     const type = SYMBOLS[char];
 
@@ -98,7 +119,6 @@ export function tokenize(source: string): Token[] {
         line: tokenLine,
         column: tokenColumn,
       });
-
       position++;
       column++;
       continue;
@@ -118,3 +138,7 @@ export function tokenize(source: string): Token[] {
 
   return tokens;
 }
+
+
+
+
