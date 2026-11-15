@@ -1,55 +1,92 @@
 
 import type { JIRProgram } from "../jir/instruction.js";
-import { executeJIR } from "../jir/interpreter.js";
+import {
+  executeJIR,
+  type ExecutionResult,
+} from "../jir/interpreter.js";
 
 export interface EquivalenceResult {
   equivalent: boolean;
   originalValue?: number;
   optimizedValue?: number;
+  originalError?: string;
+  optimizedError?: string;
   reason: string;
+}
+
+type ExecutionOutcome =
+  | {
+      result: ExecutionResult;
+    }
+  | {
+      error: string;
+    };
+
+function execute(program: JIRProgram): ExecutionOutcome {
+  try {
+    return { result: executeJIR(program) };
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? `${error.name}: ${error.message}`
+          : String(error),
+    };
+  }
 }
 
 export function checkEquivalence(
   original: JIRProgram,
   optimized: JIRProgram,
 ): EquivalenceResult {
-  try {
-    const originalResult = executeJIR(original);
-    const optimizedResult = executeJIR(optimized);
+  const originalOutcome = execute(original);
+  const optimizedOutcome = execute(optimized);
 
-    if (
-      originalResult.returned !== optimizedResult.returned
-    ) {
+  if ("error" in originalOutcome || "error" in optimizedOutcome) {
+    if ("error" in originalOutcome && "error" in optimizedOutcome) {
+      const equivalent = originalOutcome.error === optimizedOutcome.error;
       return {
-        equivalent: false,
-        reason: "Programs differ in return behavior.",
+        equivalent,
+        originalError: originalOutcome.error,
+        optimizedError: optimizedOutcome.error,
+        reason: equivalent
+          ? "Both programs produce the same runtime error."
+          : "Programs produce different runtime errors.",
       };
     }
-
-    if (
-      originalResult.value !== optimizedResult.value
-    ) {
-      return {
-        equivalent: false,
-        originalValue: originalResult.value,
-        optimizedValue: optimizedResult.value,
-        reason: "Programs return different values.",
-      };
-    }
-
-    return {
-      equivalent: true,
-      originalValue: originalResult.value,
-      optimizedValue: optimizedResult.value,
-      reason: "Both programs produce the same result.",
-    };
-  } catch (error) {
     return {
       equivalent: false,
+      ...("error" in originalOutcome
+        ? { originalError: originalOutcome.error }
+        : {}),
+      ...("error" in optimizedOutcome
+        ? { optimizedError: optimizedOutcome.error }
+        : {}),
       reason:
-        error instanceof Error
-          ? `Execution failed: ${error.message}`
-          : "Execution failed with an unknown error.",
+        "Execution failed for one program while the other completed normally.",
     };
   }
+
+  if (originalOutcome.result.returned !== optimizedOutcome.result.returned) {
+    return {
+      equivalent: false,
+      reason: "Programs differ in return behavior.",
+    };
+  }
+
+  if (!Object.is(originalOutcome.result.value, optimizedOutcome.result.value)) {
+    return {
+      equivalent: false,
+      originalValue: originalOutcome.result.value,
+      optimizedValue: optimizedOutcome.result.value,
+      reason: "Programs return different values.",
+    };
+  }
+
+  return {
+    equivalent: true,
+    originalValue: originalOutcome.result.value,
+    optimizedValue: optimizedOutcome.result.value,
+    reason: "Both programs produce the same result.",
+  };
 }

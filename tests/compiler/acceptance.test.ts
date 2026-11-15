@@ -59,6 +59,7 @@ describe("JEV-X equivalence checker", () => {
 
     expect(executeJIR(result.original).value).toBe(-5);
     expect(executeJIR(result.optimized).value).toBe(-5);
+
     expect(
       checkEquivalence(result.original, result.optimized).equivalent,
     ).toBe(true);
@@ -71,6 +72,7 @@ describe("JEV-X equivalence checker", () => {
 
     expect(executeJIR(result.original).value).toBe(20);
     expect(executeJIR(result.optimized).value).toBe(20);
+
     expect(
       checkEquivalence(result.original, result.optimized).equivalent,
     ).toBe(true);
@@ -294,7 +296,60 @@ describe("JEV-X acceptance policy", () => {
     expect(result.originalInstructionCount).toBe(1);
     expect(result.candidateInstructionCount).toBe(2);
   });
+
+  it("rejects a candidate that introduces a runtime error", () => {
+    const original: JIRProgram = {
+      instructions: [
+        {
+          type: "Return",
+          value: { type: "Constant", value: 10 },
+        },
+      ],
+    };
+
+    const candidate: JIRProgram = {
+      instructions: [
+        {
+          type: "Binary",
+          result: "%t1",
+          operator: "/",
+          left: { type: "Constant", value: 10 },
+          right: { type: "Constant", value: 0 },
+        },
+        {
+          type: "Return",
+          value: { type: "Constant", value: 10 },
+        },
+      ],
+    };
+
+    const result = evaluateAcceptance(original, candidate);
+
+    expect(result.accepted).toBe(false);
+    expect(result.reason).toContain("Equivalence check failed");
+  });
+
+  it("rejects a candidate that changes return behavior", () => {
+    const original: JIRProgram = {
+      instructions: [
+        {
+          type: "Return",
+          value: { type: "Constant", value: 10 },
+        },
+      ],
+    };
+
+    const candidate: JIRProgram = {
+      instructions: [],
+    };
+
+    const result = evaluateAcceptance(original, candidate);
+
+    expect(result.accepted).toBe(false);
+    expect(result.reason).toContain("Equivalence check failed");
+  });
 });
+
 
 
 

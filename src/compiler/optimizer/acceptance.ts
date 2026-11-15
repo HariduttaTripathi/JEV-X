@@ -5,6 +5,8 @@ import { checkEquivalence } from "./equivalence.js";
 
 export interface AcceptanceResult {
   accepted: boolean;
+  verified: boolean;
+  equivalent: boolean;
   reason: string;
   originalInstructionCount: number;
   candidateInstructionCount: number;
@@ -25,6 +27,8 @@ export function evaluateAcceptance(
   if (!originalVerification.valid) {
     return {
       accepted: false,
+      verified: false,
+      equivalent: false,
       reason: `Original JIR is invalid: ${originalVerification.errors.join("; ")}`,
       originalInstructionCount,
       candidateInstructionCount,
@@ -37,6 +41,8 @@ export function evaluateAcceptance(
   if (!candidateVerification.valid) {
     return {
       accepted: false,
+      verified: false,
+      equivalent: false,
       reason: `Candidate JIR is invalid: ${candidateVerification.errors.join("; ")}`,
       originalInstructionCount,
       candidateInstructionCount,
@@ -52,6 +58,8 @@ export function evaluateAcceptance(
   if (!equivalence.equivalent) {
     return {
       accepted: false,
+      verified: true,
+      equivalent: false,
       reason: `Equivalence check failed: ${equivalence.reason}`,
       originalInstructionCount,
       candidateInstructionCount,
@@ -64,6 +72,8 @@ export function evaluateAcceptance(
   ) {
     return {
       accepted: false,
+      verified: true,
+      equivalent: true,
       reason: "Candidate increases the instruction count.",
       originalInstructionCount,
       candidateInstructionCount,
@@ -72,6 +82,8 @@ export function evaluateAcceptance(
 
   return {
     accepted: true,
+    verified: true,
+    equivalent: true,
     reason:
       "Candidate passed verification, equivalence checks, and instruction-count policy.",
     originalInstructionCount,

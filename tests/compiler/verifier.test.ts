@@ -67,6 +67,21 @@ describe("JIR verifier", () => {
     expect(result.errors.join("\n")).toContain("more than once");
   });
 
+  it("allows repeated definitions when validating mutable JIR", () => {
+    const program: JIRProgram = {
+      instructions: [
+        { type: "Assign", variable: "x", value: { type: "Constant", value: 1 } },
+        { type: "Assign", variable: "x", value: { type: "Constant", value: 2 } },
+        { type: "Return", value: { type: "Variable", name: "x" } },
+      ],
+    };
+
+    expect(verifyJIR(program, { allowMultipleDefinitions: true })).toEqual({
+      valid: true,
+      errors: [],
+    });
+  });
+
   it("rejects unsupported operators", () => {
     const malformed = {
       instructions: [
@@ -214,4 +229,3 @@ describe("JIR verifier", () => {
     expect(result.valid).toBe(false);
   });
 });
-

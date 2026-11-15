@@ -11,6 +11,31 @@ import { evaluateAcceptance } from "../../src/compiler/optimizer/acceptance.js";
 
 import type { JIRProgram } from "../../src/compiler/jir/instruction.js";
 
+describe("CFG-aware dead-code elimination", () => {
+  it("preserves both reachable return branches", () => {
+    const program: JIRProgram = {
+      instructions: [
+        {
+          type: "Branch",
+          condition: {
+            operator: "==",
+            left: { type: "Constant", value: 1 },
+            right: { type: "Constant", value: 1 },
+          },
+          trueTarget: "YES",
+          falseTarget: "NO",
+        },
+        { type: "Label", name: "YES" },
+        { type: "Return", value: { type: "Constant", value: 1 } },
+        { type: "Label", name: "NO" },
+        { type: "Return", value: { type: "Constant", value: 0 } },
+      ],
+    };
+
+    expect(eliminateDeadCode(program)).toEqual(program);
+  });
+});
+
 describe("JEV-X equivalence checker", () => {
   it("accepts an optimization that preserves the result", () => {
     const result = optimizeSource(
@@ -294,4 +319,3 @@ describe("JEV-X optimization acceptance gate", () => {
     expect(result.candidateInstructionCount).toBe(2);
   });
 });
-

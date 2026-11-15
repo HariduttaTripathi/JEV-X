@@ -1,7 +1,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import { optimizeSource } from "../../src/compiler/optimizer/pipeline.js";
+import {
+  optimizeSource,
+  optimizeSourceWithReport,
+} from "../../src/compiler/optimizer/pipeline.js";
 import { executeJIR } from "../../src/compiler/jir/interpreter.js";
 import { checkEquivalence } from "../../src/compiler/optimizer/equivalence.js";
 
@@ -47,6 +50,7 @@ describe("JEV-X optimization pipeline", () => {
     expect(result.accepted).toBe(true);
     expect(executeJIR(result.original).value).toBe(20);
     expect(executeJIR(result.optimized).value).toBe(20);
+
     expect(
       checkEquivalence(result.original, result.optimized).equivalent,
     ).toBe(true);
@@ -60,6 +64,7 @@ describe("JEV-X optimization pipeline", () => {
     expect(result.accepted).toBe(true);
     expect(executeJIR(result.original).value).toBe(-5);
     expect(executeJIR(result.optimized).value).toBe(-5);
+
     expect(
       checkEquivalence(result.original, result.optimized).equivalent,
     ).toBe(true);
@@ -73,6 +78,7 @@ describe("JEV-X optimization pipeline", () => {
     expect(result.accepted).toBe(true);
     expect(executeJIR(result.original).value).toBe(15);
     expect(executeJIR(result.optimized).value).toBe(15);
+
     expect(
       checkEquivalence(result.original, result.optimized).equivalent,
     ).toBe(true);
@@ -86,6 +92,7 @@ describe("JEV-X optimization pipeline", () => {
     expect(result.accepted).toBe(true);
     expect(executeJIR(result.original).value).toBe(10);
     expect(executeJIR(result.optimized).value).toBe(10);
+
     expect(
       checkEquivalence(result.original, result.optimized).equivalent,
     ).toBe(true);
@@ -98,11 +105,25 @@ describe("JEV-X optimization pipeline", () => {
 
     expect(result.statistics.appliedRules.length).toBeGreaterThan(0);
     expect(result.statistics.accepted).toBe(true);
-    expect(result.statistics.originalInstructionCount).toBeGreaterThan(
-      result.statistics.optimizedInstructionCount,
+
+    expect(
+      result.statistics.originalInstructionCount,
+    ).toBeGreaterThan(result.statistics.optimizedInstructionCount);
+  });
+
+  it("includes optimization statistics in the final report", () => {
+    const result = optimizeSourceWithReport(
+      "let x = 10 + 20; return x;",
     );
+
+    expect(result.report.reductionPercentage).toBeGreaterThan(0);
+    expect(result.report.executionResultsMatch).toBe(true);
+    expect(result.report.appliedRules.length).toBeGreaterThan(0);
+    expect(result.report.benchmark.samples).toBe(7);
+    expect(
+      result.report.benchmarkComparison?.candidate.executionTimeMs,
+    ).toBe(result.report.benchmark.executionTimeMs);
   });
 });
-
 
 

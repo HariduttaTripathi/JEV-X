@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jev-x-ai-service"
+version = "0.1.0"
+description = "Verified AI optimization workflow for JEV-X"
+requires-python = ">=3.11"
+dependencies = [
+  "langchain>=1.0,<2",
+  "langchain-groq>=1.0,<2",
+  "langgraph>=1.0,<2",
+  "pydantic>=2.7,<3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[tool.setuptools]
+package-dir = {"" = "ai_service"}
+
+[tool.setuptools.packages.find]
+where = ["ai_service"]
+
+[tool.pytest.ini_options]
+testpaths = ["ai_service/tests"]
+pythonpath = ["ai_service"]
+addopts = "-q"

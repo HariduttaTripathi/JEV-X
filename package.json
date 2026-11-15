@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "dev": "tsx src/compiler/index.ts",
+    "api": "tsx src/api/main.ts",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [],

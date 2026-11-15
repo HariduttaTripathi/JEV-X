@@ -3,11 +3,17 @@ import type {
   Instruction,
   JIRProgram,
   Operand,
+  Comparison,
 } from "../jir/instruction.js";
+import { validateSSA } from "../ssa/ssa.js";
 
 export interface VerificationResult {
   valid: boolean;
   errors: string[];
+}
+
+export interface VerificationOptions {
+  allowMultipleDefinitions?: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -40,6 +46,20 @@ function isOperand(value: unknown): value is Operand {
   return false;
 }
 
+function isComparison(value: unknown): value is Comparison {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  return (
+    ["==", "!=", "<", ">", "<=", ">="].includes(
+      String(value.operator),
+    ) &&
+    isOperand(value.left) &&
+    isOperand(value.right)
+  );
+}
+
 function isInstruction(value: unknown): value is Instruction {
   if (!isRecord(value)) {
     return false;
@@ -67,6 +87,45 @@ function isInstruction(value: unknown): value is Instruction {
     return isOperand(value.value);
   }
 
+  if (value.type === "Label") {
+    return (
+      typeof value.name === "string" &&
+      value.name.trim().length > 0
+    );
+  }
+
+  if (value.type === "Jump") {
+    return (
+      typeof value.target === "string" &&
+      value.target.trim().length > 0
+    );
+  }
+
+  if (value.type === "Branch") {
+    return (
+      isComparison(value.condition) &&
+      typeof value.trueTarget === "string" &&
+      value.trueTarget.trim().length > 0 &&
+      typeof value.falseTarget === "string" &&
+      value.falseTarget.trim().length > 0
+    );
+  }
+
+  if (value.type === "Phi") {
+    return (
+      typeof value.result === "string" &&
+      value.result.trim().length > 0 &&
+      Array.isArray(value.incoming) &&
+      value.incoming.every(
+        (incoming: unknown) =>
+          isRecord(incoming) &&
+          typeof incoming.blockId === "string" &&
+          incoming.blockId.trim().length > 0 &&
+          isOperand(incoming.value),
+      )
+    );
+  }
+
   return false;
 }
 
@@ -77,6 +136,10 @@ function getDefinedName(instruction: Instruction): string | null {
 
   if (instruction.type === "Assign") {
     return instruction.variable;
+  }
+
+  if (instruction.type === "Phi") {
+    return instruction.result;
   }
 
   return null;
@@ -91,10 +154,29 @@ function getUsedOperands(instruction: Instruction): Operand[] {
     return [instruction.value];
   }
 
-  return [instruction.value];
+  if (instruction.type === "Return") {
+    return [instruction.value];
+  }
+
+  if (instruction.type === "Branch") {
+    return [
+      instruction.condition.left,
+      instruction.condition.right,
+    ];
+  }
+
+  if (instruction.type === "Phi") {
+    // Phi operands are checked against their incoming CFG edges by validateSSA.
+    return [];
+  }
+
+  return [];
 }
 
-export function verifyJIR(program: JIRProgram): VerificationResult {
+export function verifyJIR(
+  program: JIRProgram,
+  options: VerificationOptions = {},
+): VerificationResult {
   const errors: string[] = [];
 
   if (
@@ -107,53 +189,132 @@ export function verifyJIR(program: JIRProgram): VerificationResult {
     };
   }
 
+  const instructions = program.instructions;
+  const labels = new Set<string>();
   const definedVariables = new Set<string>();
-  let returnSeen = false;
 
-  for (let i = 0; i < program.instructions.length; i++) {
-    const rawInstruction: unknown = program.instructions[i];
-    const instructionNumber = i + 1;
+  // Pass 1: Validate instruction structures and collect labels.
+  for (let i = 0; i < instructions.length; i++) {
+    const instruction: unknown = instructions[i];
+    const number = i + 1;
+
+    if (!isInstruction(instruction)) {
+      errors.push(
+        `Instruction ${number} has an invalid structure.`,
+      );
+      continue;
+    }
+
+    if (instruction.type === "Label") {
+      if (labels.has(instruction.name)) {
+        errors.push(
+          `Instruction ${number} defines label "${instruction.name}" more than once.`,
+        );
+      } else {
+        labels.add(instruction.name);
+      }
+    }
+  }
+
+  // Pass 2: Validate control-flow targets.
+  for (let i = 0; i < instructions.length; i++) {
+    const instruction: unknown = instructions[i];
+    const number = i + 1;
+
+    if (!isInstruction(instruction)) {
+      continue;
+    }
+
+    if (instruction.type === "Jump") {
+      if (!labels.has(instruction.target)) {
+        errors.push(
+          `Instruction ${number} references undefined label "${instruction.target}".`,
+        );
+      }
+    }
+
+    if (instruction.type === "Branch") {
+      if (!labels.has(instruction.trueTarget)) {
+        errors.push(
+          `Instruction ${number} references undefined label "${instruction.trueTarget}".`,
+        );
+      }
+
+      if (!labels.has(instruction.falseTarget)) {
+        errors.push(
+          `Instruction ${number} references undefined label "${instruction.falseTarget}".`,
+        );
+      }
+    }
+  }
+
+  // Pass 3: Validate variable definitions and instruction ordering.
+  let blockTerminated = false;
+
+  for (let i = 0; i < instructions.length; i++) {
+    const rawInstruction: unknown = instructions[i];
+    const number = i + 1;
 
     if (!isInstruction(rawInstruction)) {
+      continue;
+    }
+
+    // A label starts a new basic block.
+    if (rawInstruction.type === "Label") {
+      blockTerminated = false;
+      continue;
+    }
+
+    if (blockTerminated) {
       errors.push(
-        `Instruction ${instructionNumber} has an invalid structure.`,
+        `Instruction ${number} appears after a Return instruction or another terminator without a Label.`,
       );
       continue;
     }
 
-    if (returnSeen) {
-      errors.push(
-        `Instruction ${instructionNumber} appears after a Return instruction.`,
-      );
-      continue;
-    }
-
+    // Validate all variables used by this instruction.
     for (const operand of getUsedOperands(rawInstruction)) {
       if (
         operand.type === "Variable" &&
         !definedVariables.has(operand.name)
       ) {
         errors.push(
-          `Instruction ${instructionNumber} uses undefined variable "${operand.name}".`,
+          `Instruction ${number} uses undefined variable "${operand.name}".`,
         );
       }
     }
 
+    // Validate variable definitions.
     const definedName = getDefinedName(rawInstruction);
 
     if (definedName !== null) {
-      if (definedVariables.has(definedName)) {
+      if (
+        definedVariables.has(definedName) &&
+        !options.allowMultipleDefinitions
+      ) {
         errors.push(
-          `Instruction ${instructionNumber} defines "${definedName}" more than once.`,
+          `Instruction ${number} defines "${definedName}" more than once.`,
         );
       } else {
         definedVariables.add(definedName);
       }
     }
 
-    if (rawInstruction.type === "Return") {
-      returnSeen = true;
+    // These instructions terminate the current basic block.
+    if (
+      rawInstruction.type === "Return" ||
+      rawInstruction.type === "Jump" ||
+      rawInstruction.type === "Branch"
+    ) {
+      blockTerminated = true;
     }
+  }
+
+  if (
+    instructions.every(isInstruction) &&
+    instructions.some((instruction) => instruction.type === "Phi")
+  ) {
+    errors.push(...validateSSA(program));
   }
 
   return {
@@ -161,4 +322,3 @@ export function verifyJIR(program: JIRProgram): VerificationResult {
     errors,
   };
 }
-

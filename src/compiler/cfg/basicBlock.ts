@@ -1,3 +1,4 @@
+
 import type { Instruction } from "../jir/instruction.js";
 
 export interface BasicBlock {
@@ -6,8 +7,10 @@ export interface BasicBlock {
 }
 
 /**
- * Splits a linear instruction sequence into basic blocks.
- * Instructions after a Return begin a separate, unreachable block.
+ * Splits instructions into basic blocks.
+ *
+ * A new block starts at every Label.
+ * Jump, Branch, and Return terminate the current block.
  */
 export function createBasicBlocks(
   instructions: Instruction[],
@@ -19,25 +22,38 @@ export function createBasicBlocks(
   const blocks: BasicBlock[] = [];
   let currentInstructions: Instruction[] = [];
 
-  for (const instruction of instructions) {
-    currentInstructions.push(instruction);
-
-    if (instruction.type === "Return") {
-      blocks.push({
-        id: `B${blocks.length + 1}`,
-        instructions: currentInstructions,
-      });
-
-      currentInstructions = [];
+  const finishBlock = (): void => {
+    if (currentInstructions.length === 0) {
+      return;
     }
-  }
 
-  if (currentInstructions.length > 0) {
     blocks.push({
       id: `B${blocks.length + 1}`,
       instructions: currentInstructions,
     });
+
+    currentInstructions = [];
+  };
+
+  for (const instruction of instructions) {
+    // Every label begins a new basic block.
+    if (instruction.type === "Label") {
+      finishBlock();
+    }
+
+    currentInstructions.push(instruction);
+
+    // Control-flow terminators end the current block.
+    if (
+      instruction.type === "Return" ||
+      instruction.type === "Jump" ||
+      instruction.type === "Branch"
+    ) {
+      finishBlock();
+    }
   }
+
+  finishBlock();
 
   return blocks;
 }

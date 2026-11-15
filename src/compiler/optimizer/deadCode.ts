@@ -1,9 +1,10 @@
-
 import type {
   Instruction,
   JIRProgram,
   Operand,
 } from "../jir/instruction.js";
+import { analyzeLiveness } from "../cfg/dataFlow.js";
+import { buildCFG } from "../cfg/cfg.js";
 
 export interface DeadCodeEliminationResult {
   program: JIRProgram;
@@ -20,99 +21,118 @@ function addOperandUse(
 }
 
 function mayHaveObservableFailure(
-  instruction: Instruction,
+  instruction: Extract<Instruction, { type: "Binary" }>,
 ): boolean {
-  if (instruction.type !== "Binary") {
-    return false;
+  if (
+    instruction.left.type !== "Constant" ||
+    instruction.right.type !== "Constant"
+  ) {
+    return true;
   }
 
-  if (instruction.operator === "/") {
-    return !(
-      instruction.right.type === "Constant" &&
-      instruction.right.value !== 0
-    );
+  let value: number;
+  switch (instruction.operator) {
+    case "+":
+      value = instruction.left.value + instruction.right.value;
+      break;
+    case "-":
+      value = instruction.left.value - instruction.right.value;
+      break;
+    case "*":
+      value = instruction.left.value * instruction.right.value;
+      break;
+    case "/":
+      if (instruction.right.value === 0) {
+        return true;
+      }
+      value = instruction.left.value / instruction.right.value;
+      break;
   }
 
-  return false;
+  return !Number.isFinite(value);
+}
+
+function addInstructionUses(
+  liveVariables: Set<string>,
+  instruction: Instruction,
+): void {
+  if (instruction.type === "Assign" || instruction.type === "Return") {
+    addOperandUse(liveVariables, instruction.value);
+  } else if (instruction.type === "Binary") {
+    addOperandUse(liveVariables, instruction.left);
+    addOperandUse(liveVariables, instruction.right);
+  } else if (instruction.type === "Branch") {
+    addOperandUse(liveVariables, instruction.condition.left);
+    addOperandUse(liveVariables, instruction.condition.right);
+  }
 }
 
 export function eliminateDeadCodeWithTrace(
   program: JIRProgram,
 ): DeadCodeEliminationResult {
-  const instructions = program.instructions;
+  const graph = buildCFG(program.instructions);
+  const { liveOut } = analyzeLiveness(graph);
+  const reachable = new Set(graph.reachableBlockIds);
+  const optimizedBlocks: Instruction[][] = [];
+  let changed = false;
 
-  const firstReturnIndex = instructions.findIndex(
-    (instruction) => instruction.type === "Return",
-  );
-
-  const reachableInstructions =
-    firstReturnIndex === -1
-      ? instructions
-      : instructions.slice(0, firstReturnIndex + 1);
-
-  const liveVariables = new Set<string>();
-  const keptInstructions: Instruction[] = [];
-
-  for (let i = reachableInstructions.length - 1; i >= 0; i--) {
-    const instruction = reachableInstructions[i];
-
-    if (instruction.type === "Return") {
-      addOperandUse(liveVariables, instruction.value);
-      keptInstructions.push(instruction);
+  for (const block of graph.blocks) {
+    if (!reachable.has(block.id)) {
+      optimizedBlocks.push(block.instructions);
       continue;
     }
 
-    if (instruction.type === "Assign") {
-      const resultIsUsed = liveVariables.has(instruction.variable);
+    const liveVariables = new Set(liveOut.get(block.id));
+    const kept: Instruction[] = [];
 
-      if (!resultIsUsed) {
+    for (const instruction of [...block.instructions].reverse()) {
+      if (instruction.type === "Assign") {
+        if (!liveVariables.has(instruction.variable)) {
+          changed = true;
+          continue;
+        }
+        liveVariables.delete(instruction.variable);
+        addInstructionUses(liveVariables, instruction);
+        kept.push(instruction);
         continue;
       }
 
-      liveVariables.delete(instruction.variable);
-      addOperandUse(liveVariables, instruction.value);
-      keptInstructions.push(instruction);
-      continue;
-    }
-
-    if (instruction.type === "Binary") {
-      const resultIsUsed = liveVariables.has(instruction.result);
-
-      if (
-        !resultIsUsed &&
-        !mayHaveObservableFailure(instruction)
-      ) {
+      if (instruction.type === "Binary") {
+        const resultIsLive = liveVariables.has(instruction.result);
+        if (!resultIsLive && !mayHaveObservableFailure(instruction)) {
+          changed = true;
+          continue;
+        }
+        liveVariables.delete(instruction.result);
+        addInstructionUses(liveVariables, instruction);
+        kept.push(instruction);
         continue;
       }
 
-      liveVariables.delete(instruction.result);
-      addOperandUse(liveVariables, instruction.left);
-      addOperandUse(liveVariables, instruction.right);
-      keptInstructions.push(instruction);
+      if (instruction.type === "Phi") {
+        if (!liveVariables.has(instruction.result)) {
+          changed = true;
+          continue;
+        }
+        liveVariables.delete(instruction.result);
+        kept.push(instruction);
+        continue;
+      }
+
+      addInstructionUses(liveVariables, instruction);
+      kept.push(instruction);
     }
+
+    optimizedBlocks.push(kept.reverse());
   }
 
-  keptInstructions.reverse();
-
-  const programAfterElimination: JIRProgram = {
-    instructions: keptInstructions,
-  };
-
-  const instructionsRemoved =
-    instructions.length - keptInstructions.length;
-
+  const optimizedInstructions = optimizedBlocks.flat();
   return {
-    program: programAfterElimination,
-    appliedRules:
-      instructionsRemoved > 0
-        ? ["dead-code-elimination"]
-        : [],
+    program: { instructions: optimizedInstructions },
+    appliedRules: changed ? ["dead-code-elimination"] : [],
   };
 }
 
-// Preserve the original API for existing callers and tests.
-export function eliminateDeadCode(
-  program: JIRProgram,
-): JIRProgram {
+export function eliminateDeadCode(program: JIRProgram): JIRProgram {
   return eliminateDeadCodeWithTrace(program).program;
 }

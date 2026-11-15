@@ -1,219 +1,56 @@
-
-import type {
-  Instruction,
-  Operand,
-} from "../jir/instruction.js";
+import type { Instruction } from "../jir/instruction.js";
+import { simplifyAlgebraicIdentities } from "./algebraicSimplification.js";
+import { foldConstants } from "./constantFolding.js";
+import { propagateConstants } from "./constantPropagation.js";
 
 export interface ConstantOptimizationResult {
   instructions: Instruction[];
   appliedRules: string[];
 }
 
-function resolveOperand(
-  operand: Operand,
-  knownConstants: Map<string, number>,
-  appliedRules: Set<string>,
-): Operand {
-  if (operand.type === "Constant") {
-    return operand;
-  }
-
-  if (!knownConstants.has(operand.name)) {
-    return operand;
-  }
-
-  appliedRules.add("constant-propagation");
-
-  return {
-    type: "Constant",
-    value: knownConstants.get(operand.name)!,
-  };
-}
-
-function evaluateBinary(
-  operator: "+" | "-" | "*" | "/",
-  left: number,
-  right: number,
-): number | undefined {
-  switch (operator) {
-    case "+":
-      return left + right;
-    case "-":
-      return left - right;
-    case "*":
-      return left * right;
-    case "/":
-      if (right === 0) return undefined;
-      return left / right;
-  }
-}
-
-function simplifyIdentity(
-  operator: "+" | "-" | "*" | "/",
-  left: Operand,
-  right: Operand,
-): Operand | undefined {
-  if (operator === "+") {
-    if (right.type === "Constant" && right.value === 0) {
-      return left;
-    }
-
-    if (left.type === "Constant" && left.value === 0) {
-      return right;
-    }
-  }
-
-  if (
-    operator === "-" &&
-    right.type === "Constant" &&
-    right.value === 0
-  ) {
-    return left;
-  }
-
-  if (operator === "*") {
-    if (right.type === "Constant" && right.value === 1) {
-      return left;
-    }
-
-    if (left.type === "Constant" && left.value === 1) {
-      return right;
-    }
-  }
-
-  if (
-    operator === "/" &&
-    right.type === "Constant" &&
-    right.value === 1
-  ) {
-    return left;
-  }
-
-  return undefined;
+function fingerprint(instructions: Instruction[]): string {
+  return JSON.stringify(instructions);
 }
 
 export function optimizeInstructionsWithTrace(
   instructions: Instruction[],
 ): ConstantOptimizationResult {
-  const knownConstants = new Map<string, number>();
+  let current = instructions;
   const appliedRules = new Set<string>();
-  const optimized: Instruction[] = [];
+  const seen = new Set([fingerprint(current)]);
 
-  for (const instruction of instructions) {
-    if (instruction.type === "Return") {
-      optimized.push({
-        type: "Return",
-        value: resolveOperand(
-          instruction.value,
-          knownConstants,
-          appliedRules,
-        ),
-      });
-
-      continue;
+  for (let iteration = 0; iteration < 8; iteration++) {
+    const propagation = propagateConstants(current);
+    const folding = foldConstants(propagation.instructions);
+    const simplification = simplifyAlgebraicIdentities(folding.instructions);
+    for (const rule of [
+      ...propagation.appliedRules,
+      ...folding.appliedRules,
+      ...simplification.appliedRules,
+    ]) {
+      appliedRules.add(rule);
     }
 
-    if (instruction.type === "Assign") {
-      const value = resolveOperand(
-        instruction.value,
-        knownConstants,
-        appliedRules,
-      );
-
-      optimized.push({
-        type: "Assign",
-        variable: instruction.variable,
-        value,
-      });
-
-      if (value.type === "Constant") {
-        knownConstants.set(instruction.variable, value.value);
-      } else {
-        knownConstants.delete(instruction.variable);
-      }
-
-      continue;
+    const next = simplification.instructions;
+    const nextFingerprint = fingerprint(next);
+    if (nextFingerprint === fingerprint(current)) {
+      return {
+        instructions: next,
+        appliedRules: [...appliedRules],
+      };
     }
-
-    const left = resolveOperand(
-      instruction.left,
-      knownConstants,
-      appliedRules,
-    );
-
-    const right = resolveOperand(
-      instruction.right,
-      knownConstants,
-      appliedRules,
-    );
-
-    if (left.type === "Constant" && right.type === "Constant") {
-      const value = evaluateBinary(
-        instruction.operator,
-        left.value,
-        right.value,
-      );
-
-      if (value !== undefined && Number.isFinite(value)) {
-        appliedRules.add("constant-folding");
-
-        optimized.push({
-          type: "Assign",
-          variable: instruction.result,
-          value: { type: "Constant", value },
-        });
-
-        knownConstants.set(instruction.result, value);
-        continue;
-      }
+    if (seen.has(nextFingerprint)) {
+      throw new Error("Constant optimization rules entered a cycle.");
     }
-
-    const simplified = simplifyIdentity(
-      instruction.operator,
-      left,
-      right,
-    );
-
-    if (simplified !== undefined) {
-      appliedRules.add("arithmetic-identity-simplification");
-
-      optimized.push({
-        type: "Assign",
-        variable: instruction.result,
-        value: simplified,
-      });
-
-      if (simplified.type === "Constant") {
-        knownConstants.set(instruction.result, simplified.value);
-      } else {
-        knownConstants.delete(instruction.result);
-      }
-
-      continue;
-    }
-
-    optimized.push({
-      type: "Binary",
-      result: instruction.result,
-      operator: instruction.operator,
-      left,
-      right,
-    });
-
-    knownConstants.delete(instruction.result);
+    seen.add(nextFingerprint);
+    current = next;
   }
 
-  return {
-    instructions: optimized,
-    appliedRules: [...appliedRules],
-  };
+  throw new Error("Constant optimization rules did not converge.");
 }
 
-// Preserve the original API for existing callers and tests.
 export function optimizeInstructions(
   instructions: Instruction[],
 ): Instruction[] {
   return optimizeInstructionsWithTrace(instructions).instructions;
 }
-
-
