@@ -121,6 +121,126 @@ function evaluationRequest(): {
 }
 
 describe("compiler API", () => {
+  it("serves the local dashboard assets", async () => {
+    await withServer(undefined, async (baseUrl) => {
+      const page = await fetch(`${baseUrl}/dashboard`);
+      const script = await fetch(`${baseUrl}/dashboard/app.js`);
+      expect(page.status).toBe(200);
+      expect(page.headers.get("content-type")).toContain("text/html");
+      expect(await page.text()).toContain("JEV-X Compiler Dashboard");
+      expect(script.status).toBe(200);
+      expect(script.headers.get("content-type")).toContain("text/javascript");
+      const scriptText = await script.text();
+      expect(scriptText).toContain("Authorization");
+      expect(scriptText).toContain("sessionStorage");
+    });
+  });
+
+  it("reports compiler health", async () => {
+    await withServer(undefined, async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/health`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        status: "ok",
+        compiler: "jev-x",
+        trustedCandidateGateway: true,
+      });
+    });
+  });
+
+  it("queries the Python mock experiment store through the live API", async () => {
+    await withServer(undefined, async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/experiments?limit=5`);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.experiments).toBeInstanceOf(Array);
+    });
+  }, 90_000);
+
+  it("returns source diagnostics for invalid syntax", async () => {
+    await withServer(undefined, async (baseUrl) => {
+      const response = await postJson(baseUrl, "/api/compile", {
+        source: "let x 10;",
+      });
+      const body = await response.json();
+
+      expect(response.status).toBe(422);
+      expect(body.diagnostic.line).toBe(1);
+      expect(body.diagnostic.column).toBeGreaterThan(0);
+      expect(body.diagnostic.caret).toContain("^");
+    });
+  });
+
+  it("compiles source and exposes JIR and CFG information", async () => {
+    await withServer(undefined, async (baseUrl) => {
+      const response = await postJson(baseUrl, "/api/compile", {
+        request_id: "compile-test",
+        source: "let x = 10 + 20;\nreturn x;",
+      });
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.request_id).toBe("compile-test");
+      expect(body.verification.valid).toBe(true);
+      expect(body.jir.instructions).toHaveLength(3);
+      expect(body.cfg.entryBlockId).toBeTruthy();
+      expect(body.cfg.reachableBlockIds).toHaveLength(1);
+      expect(body.cfg.unreachableBlockIds).toEqual([]);
+    });
+  });
+
+  it("returns an optimized compiler result", async () => {
+    await withServer(undefined, async (baseUrl) => {
+      const response = await postJson(baseUrl, "/api/optimize", {
+        source: "let x = 10 + 20;\nreturn x;",
+      });
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.accepted).toBe(true);
+      expect(body.optimized.instructions.length).toBeLessThanOrEqual(
+        body.original.instructions.length,
+      );
+      expect(body.report.accepted).toBe(true);
+    });
+  });
+
+  it("benchmarks generated JavaScript candidates", async () => {
+    await withServer(undefined, async (baseUrl) => {
+      const response = await postJson(
+        baseUrl,
+        "/api/benchmark/javascript",
+        {
+          request_id: "javascript-benchmark",
+          program: {
+            instructions: [
+              {
+                type: "Binary",
+                result: "%t1",
+                operator: "+",
+                left: { type: "Constant", value: 10 },
+                right: { type: "Constant", value: 20 },
+              },
+              { type: "Return", value: { type: "Variable", name: "%t1" } },
+            ],
+          },
+          candidate_program: {
+            instructions: [
+              { type: "Return", value: { type: "Constant", value: 30 } },
+            ],
+          },
+        },
+      );
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.baseline_ms).toBeGreaterThanOrEqual(0);
+      expect(body.candidate_ms).toBeGreaterThanOrEqual(0);
+      expect(body.baseline_code_size_bytes).toBeGreaterThan(0);
+      expect(body.candidate_code_size_bytes).toBeGreaterThan(0);
+    });
+  });
+
   it("applies and verifies a controlled candidate patch", async () => {
     await withServer(undefined, async (baseUrl) => {
       const response = await postJson(
@@ -141,6 +261,10 @@ describe("compiler API", () => {
               type: "Assign",
               variable: "%t1",
               value: { type: "Constant", value: 5 },
+            },
+            {
+              type: "Return",
+              value: { type: "Variable", name: "%t1" },
             },
           ],
         },

@@ -269,7 +269,9 @@ export function applyOptimizationPatch(
   }
 
   const patch = parsed.data;
-  const originalVerification = verifyJIR(program);
+  const originalVerification = verifyJIR(program, {
+    allowMultipleDefinitions: true,
+  });
   if (!originalVerification.valid) {
     return {
       applied: false,
@@ -384,7 +386,9 @@ export function applyOptimizationPatch(
   }
 
   const candidate: JIRProgram = { instructions: candidateInstructions };
-  const candidateVerification = verifyJIR(candidate);
+  const candidateVerification = verifyJIR(candidate, {
+    allowMultipleDefinitions: true,
+  });
   if (!candidateVerification.valid) {
     return {
       applied: false,

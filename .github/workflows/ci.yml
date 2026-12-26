@@ -1,0 +1,27 @@
+name: JEV-X CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest
+        env:
+          JEV_AI_MODE: mock
+          JEV_AI_ALLOW_REMOTE_IR: "false"

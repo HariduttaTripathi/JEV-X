@@ -22,7 +22,9 @@ export function evaluateAcceptance(
   const candidateInstructionCount =
     candidate.instructions.length;
 
-  const originalVerification = verifyJIR(original);
+  const originalVerification = verifyJIR(original, {
+    allowMultipleDefinitions: true,
+  });
 
   if (!originalVerification.valid) {
     return {
@@ -36,7 +38,9 @@ export function evaluateAcceptance(
   }
 
   // Gate 1: Verify the candidate's structure.
-  const candidateVerification = verifyJIR(candidate);
+  const candidateVerification = verifyJIR(candidate, {
+    allowMultipleDefinitions: true,
+  });
 
   if (!candidateVerification.valid) {
     return {

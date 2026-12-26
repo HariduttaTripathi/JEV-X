@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>JEV-X Compiler Dashboard</title>
+    <link rel="stylesheet" href="/dashboard/styles.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>JEV-X Compiler Dashboard</h1>
+        <div>
+          <div id="health">Checking compiler...</div>
+          <input id="token" type="password" placeholder="Optional API bearer token"
+                 aria-label="Optional API bearer token">
+        </div>
+      </header>
+
+      <section class="grid">
+        <div class="panel">
+          <h2>Source</h2>
+          <textarea id="source" spellcheck="false">let i = 0;
+while (i &lt; 3) {
+  i = i + 1;
+}
+if (i == 3) {
+  return i;
+} else {
+  return 0;
+}</textarea>
+          <div class="actions">
+            <button id="compile">Compile</button>
+            <button id="optimize">Optimize</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h2>Diagnostics</h2>
+          <pre id="diagnostics">No compiler result yet.</pre>
+        </div>
+      </section>
+
+      <section class="grid">
+        <div class="panel">
+          <h2>JIR / CFG</h2>
+          <pre id="jir">No JIR yet.</pre>
+        </div>
+        <div class="panel">
+          <h2>Optimization / Benchmark</h2>
+          <pre id="optimization">No optimization yet.</pre>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Experiment History</h2>
+        <pre id="experiments">Loading experiments...</pre>
+      </section>
+    </main>
+    <script src="/dashboard/app.js"></script>
+  </body>
+</html>

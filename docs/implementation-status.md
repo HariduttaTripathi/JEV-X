@@ -25,9 +25,8 @@ implemented.
 - Pruned SSA construction with phi placement and stack-based variable renaming.
 - SSA validation for unique definitions, use definitions/dominance, and phi
   predecessor operands.
-- SSA construction currently rejects CFGs containing unreachable blocks rather
-  than producing incomplete phi operands; unreachable-code removal is not yet
-  implemented.
+- SSA construction prunes unreachable blocks before phi placement, preserving
+  IR invariants for reachable CFG regions.
 - Interpreter execution of phi instructions, enabling differential comparison
   against the original JIR for branch and loop cases.
 - Differential verification now distinguishes normal returns, signed zero, and
@@ -76,13 +75,13 @@ implemented.
   semantic-equivalence proof.
 - Randomized differential coverage is limited to generated straight-line JIR;
   broad fuzzing of lexer, parser, SSA, and transformations is not implemented.
-- JavaScript generation is currently a standalone JIR backend and is not yet
-  exposed through a unified compiler or API pipeline.
-- Benchmarking still measures only local JIR interpreter execution. It does
-  not compile native code, use a multi-workload suite, or provide statistical
-  confidence bounds.
-- The AI service defines compiler gateway contracts for candidate evaluation
-  and benchmarking, but the Node.js API endpoints are not wired yet. Groq
+- JavaScript generation is available through JIR backend and `/api/compile`
+  responses for the supported straight-line and control-flow subset.
+- Benchmarking measures local JIR interpreter execution. It now reports paired
+  win counts and the 5% median, 7-sample, 80% win-rate policy, but does not
+  compile native code or run a multi-workload suite.
+- The AI service and Node.js compiler gateway implement candidate evaluation
+  and benchmarking. Groq
   requests require explicit remote-IR consent and were not exercised against a
   live service; automated tests use deterministic providers and fake compiler
   gateways.
@@ -106,7 +105,37 @@ At the prior implementation checkpoint: Vitest passed all 198 tests across 23
 files, Python AI service tests passed all 12 tests, and `npm run typecheck`
 passed.
 
-Latest workspace check on 2026-11-15: TypeScript typecheck passed. Vitest
-reported 203 passing tests and one failing API test
-(`tests/api/compilerApi.test.ts`, controlled candidate patch response shape).
-That failure was present before the dominator changes in this task.
+Latest implementation checkpoint:
+- `npm run typecheck` passed.
+- Vitest: 229 tests passing across 24 files.
+- Final hardening run: 235 tests passing across 24 test files.
+- Current final run: 241 tests passing across 24 test files.
+- Production milestone: SSA coalescing is exposed by `destroySSA`; hidden source
+  spans preserve AST equality; benchmark confidence includes CV/outliers.
+- The local dependency-free dashboard is served at `/dashboard` and uses real
+  compiler and experiment API routes.
+- Mutable-JIR CFG verification now skips linear undefined-use rejection and
+  uses definite-assignment analysis in repeated-definition mode.
+- Nested-loop SSA destruction round trips preserve differential execution.
+- A live local mock AI workflow passed candidate generation, TypeScript gateway
+  verification/equivalence, benchmark, and experiment persistence. Groq was not used.
+- Program AST now exposes a non-enumerable source span.
+- Benchmarks report coefficient of variation and IQR-based outlier counts.
+- Live Node/Python mock experiment integration test passes.
+- Python workflow suite: 13 tests passing.
+- SSA destruction is implemented with edge-split copy lowering.
+- Seeded source, nested-loop, malformed-source, and SSA round-trip tests pass.
+- Deterministic optimization now consumes benchmark-quality metadata.
+- Generated-JavaScript benchmarking and `/api/benchmark/javascript` are implemented.
+- Vitest baseline: 203 passing tests and 1 failing API contract assertion.
+- JevLang now supports block statements, mutable assignments, `if`/`else`,
+  and `while` lowering to JIR branches, jumps, and labels.
+- Mutable JIR verification is available without weakening the strict
+  duplicate-definition check when it is intentionally enabled.
+- Benchmark comparisons now report paired-win counts and the 5% median,
+  7-sample, 80% win-rate acceptance policy.
+- Added architecture audit, implementation roadmap, and technical-debt reports.
+- Added Node API routes for `/api/compile`, `/api/optimize`, and
+  `/api/health`; added `/api/experiments` backed by the Python SQLite store;
+  candidate evaluation and benchmark routes remain available.
+- Added safe unreachable-block pruning before SSA construction.

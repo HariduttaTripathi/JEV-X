@@ -4,7 +4,26 @@ import type {
   Expression,
   Program,
   Statement,
+  SourceSpan,
 } from "./ast.js";
+
+function attachSpan<T extends object>(
+  node: T,
+  start: Token,
+  end: Token,
+): T & { sourceSpan: SourceSpan } {
+  Object.defineProperty(node, "sourceSpan", {
+    value: {
+      startLine: start.line,
+      startColumn: start.column,
+      endLine: end.line,
+      endColumn: end.column,
+    },
+    enumerable: false,
+    configurable: true,
+  });
+  return node as T & { sourceSpan: SourceSpan };
+}
 
 export function parse(tokens: Token[]): Program {
   let current = 0;
@@ -41,20 +60,26 @@ export function parse(tokens: Token[]): Program {
 
     if (token.type === "INTEGER") {
       advance();
+      const value = Number(token.value);
+      if (!Number.isSafeInteger(value)) {
+        throw new Error(
+          `Integer literal '${token.value}' is outside the safe integer range at line ${token.line}, column ${token.column}`,
+        );
+      }
 
-      return {
+      return attachSpan({
         type: "IntegerLiteral",
-        value: Number(token.value),
-      };
+        value,
+      } as Expression, token, token);
     }
 
     if (token.type === "IDENTIFIER") {
       advance();
 
-      return {
+      return attachSpan({
         type: "Identifier",
         name: token.value,
-      };
+      } as Expression, token, token);
     }
 
     // NEW: Support expressions inside parentheses.
@@ -83,34 +108,69 @@ export function parse(tokens: Token[]): Program {
       peek().type === "STAR" ||
       peek().type === "SLASH"
     ) {
-      const operator = advance().value as "*" | "/";
-
-      expression = {
+      const operatorToken = advance();
+      const operator = operatorToken.value as "*" | "/";
+      const right = parsePrimary();
+      expression = attachSpan({
         type: "BinaryExpression",
         operator,
         left: expression,
-        right: parsePrimary(),
-      };
+        right,
+      } as Expression, operatorToken, peek());
     }
 
     return expression;
   }
 
   function parseExpression(): Expression {
+    const left = parseArithmeticExpression();
+    const comparison = peek();
+
+    if (
+      comparison.type === "EQUAL_EQUAL" ||
+      comparison.type === "BANG_EQUAL" ||
+      comparison.type === "LESS" ||
+      comparison.type === "LESS_EQUAL" ||
+      comparison.type === "GREATER" ||
+      comparison.type === "GREATER_EQUAL"
+    ) {
+      advance();
+      const operators: Record<string, "<" | ">" | "<=" | ">=" | "==" | "!="> = {
+        EQUAL_EQUAL: "==",
+        BANG_EQUAL: "!=",
+        LESS: "<",
+        LESS_EQUAL: "<=",
+        GREATER: ">",
+        GREATER_EQUAL: ">=",
+      };
+      const right = parseArithmeticExpression();
+      return attachSpan({
+        type: "ComparisonExpression",
+        operator: operators[comparison.type]!,
+        left,
+        right,
+      } as Expression, comparison, peek());
+    }
+
+    return left;
+  }
+
+  function parseArithmeticExpression(): Expression {
     let expression = parseMultiplication();
 
     while (
       peek().type === "PLUS" ||
       peek().type === "MINUS"
     ) {
-      const operator = advance().value as "+" | "-";
-
-      expression = {
+      const operatorToken = advance();
+      const operator = operatorToken.value as "+" | "-";
+      const right = parseMultiplication();
+      expression = attachSpan({
         type: "BinaryExpression",
         operator,
         left: expression,
-        right: parseMultiplication(),
-      };
+        right,
+      } as Expression, operatorToken, peek());
     }
 
     return expression;
@@ -118,7 +178,7 @@ export function parse(tokens: Token[]): Program {
 
   function parseStatement(): Statement {
     if (peek().type === "LET") {
-      advance();
+      const start = advance();
 
       const name = consume(
         "IDENTIFIER",
@@ -137,15 +197,78 @@ export function parse(tokens: Token[]): Program {
         "Expected ';' after variable declaration",
       );
 
-      return {
+      return attachSpan({
         type: "VariableDeclaration",
         name,
         initializer,
-      };
+      } as Statement, start, peek());
+    }
+
+    if (peek().type === "IF") {
+      const start = advance();
+      consume("LPAREN", "Expected '(' after 'if'");
+      const condition = parseExpression();
+      if (condition.type !== "ComparisonExpression") {
+        throw new Error(
+          "Expected a comparison expression as the condition for 'if'",
+        );
+      }
+      consume("RPAREN", "Expected ')' after if condition");
+      consume("LBRACE", "Expected '{' after if condition");
+      const thenBody = parseBlock();
+
+      if (peek().type === "ELSE") {
+        advance();
+        if (peek().type === "IF") {
+          return attachSpan({
+            type: "IfStatement",
+            condition,
+            thenBody,
+            elseBody: parseStatement() as import("./ast.js").IfStatement,
+          } as Statement, start, peek());
+        }
+        consume("LBRACE", "Expected '{' after 'else'");
+        return attachSpan({
+          type: "IfStatement",
+          condition,
+          thenBody,
+          elseBody: parseBlock(),
+        } as Statement, start, peek());
+      }
+
+      return attachSpan({
+        type: "IfStatement",
+        condition,
+        thenBody,
+      } as Statement, start, peek());
+    }
+
+    if (peek().type === "WHILE") {
+      const start = advance();
+      consume("LPAREN", "Expected '(' after 'while'");
+      const condition = parseExpression();
+      if (condition.type !== "ComparisonExpression") {
+        throw new Error(
+          "Expected a comparison expression as the condition for 'while'",
+        );
+      }
+      consume("RPAREN", "Expected ')' after while condition");
+      consume("LBRACE", "Expected '{' after while condition");
+      return attachSpan({
+        type: "WhileStatement",
+        condition,
+        body: parseBlock(),
+      } as Statement, start, peek());
+    }
+
+    if (peek().type === "LBRACE") {
+      const start = advance();
+      const block = parseBlock();
+      return attachSpan(block, start, peek());
     }
 
     if (peek().type === "RETURN") {
-      advance();
+      const start = advance();
 
       const argument = parseExpression();
 
@@ -154,10 +277,23 @@ export function parse(tokens: Token[]): Program {
         "Expected ';' after return statement",
       );
 
-      return {
+      return attachSpan({
         type: "ReturnStatement",
         argument,
-      };
+      } as Statement, start, peek());
+    }
+
+    if (peek().type === "IDENTIFIER") {
+      const start = advance();
+      const name = start.value;
+      consume("EQUALS", "Expected '=' after assignment target");
+      const value = parseExpression();
+      consume("SEMICOLON", "Expected ';' after assignment");
+      return attachSpan({
+        type: "AssignmentStatement",
+        name,
+        value,
+      } as Statement, start, peek());
     }
 
     const token = peek();
@@ -167,16 +303,45 @@ export function parse(tokens: Token[]): Program {
     );
   }
 
+  function parseBlock(): import("./ast.js").BlockStatement {
+    const start = peek();
+    const body: Statement[] = [];
+    while (peek().type !== "RBRACE" && peek().type !== "EOF") {
+      body.push(parseStatement());
+    }
+    if (peek().type !== "RBRACE") {
+      throw new Error(
+        `Expected '}' to close block at line ${peek().line}, column ${peek().column}`,
+      );
+    }
+    advance();
+    const end = peek();
+    return attachSpan({
+      type: "BlockStatement",
+      body,
+    } as import("./ast.js").BlockStatement, start, end);
+  }
+
   const body: Statement[] = [];
 
   while (peek().type !== "EOF") {
     body.push(parseStatement());
   }
 
-  return {
+  const program: Program = {
     type: "Program",
     body,
   };
+  Object.defineProperty(program, "sourceSpan", {
+    value: {
+      startLine: 1,
+      startColumn: 1,
+      endLine: peek().line,
+      endColumn: peek().column,
+    },
+    enumerable: false,
+  });
+  return program;
 }
 
 

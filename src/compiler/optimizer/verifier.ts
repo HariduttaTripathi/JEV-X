@@ -6,6 +6,7 @@ import type {
   Comparison,
 } from "../jir/instruction.js";
 import { validateSSA } from "../ssa/ssa.js";
+import { analyzeUseDef } from "../cfg/useDef.js";
 
 export interface VerificationResult {
   valid: boolean;
@@ -276,7 +277,8 @@ export function verifyJIR(
     for (const operand of getUsedOperands(rawInstruction)) {
       if (
         operand.type === "Variable" &&
-        !definedVariables.has(operand.name)
+        !definedVariables.has(operand.name) &&
+        !options.allowMultipleDefinitions
       ) {
         errors.push(
           `Instruction ${number} uses undefined variable "${operand.name}".`,
@@ -315,6 +317,19 @@ export function verifyJIR(
     instructions.some((instruction) => instruction.type === "Phi")
   ) {
     errors.push(...validateSSA(program));
+  }
+
+  if (options.allowMultipleDefinitions && instructions.every(isInstruction)) {
+    const analysis = analyzeUseDef(program.instructions);
+    for (const use of analysis.undefinedUses) {
+      const location =
+        use.predecessorBlockId
+          ? `phi incoming in block "${use.blockId}" from "${use.predecessorBlockId}"`
+          : `block "${use.blockId}"`;
+      errors.push(
+        `Instruction ${use.instructionIndex + 1} uses variable "${use.variable}" before it is definitely assigned in ${location}.`,
+      );
+    }
   }
 
   return {

@@ -163,6 +163,23 @@ class SQLiteExperimentStore:
             ).fetchall()
         return [self._record_from_row(row) for row in rows]
 
+    def get(self, experiment_id: str) -> ExperimentRecord | None:
+        if not 1 <= len(experiment_id) <= 64:
+            raise ValueError("Experiment ID must contain 1 to 64 characters.")
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT experiment_id, timestamp, request_id, candidate_id,
+                       transformation_name, accepted, verified, equivalent,
+                       beneficial, reason, baseline_ms, candidate_ms,
+                       benchmark_methodology
+                FROM experiments
+                WHERE experiment_id = ?
+                """,
+                (experiment_id,),
+            ).fetchone()
+        return self._record_from_row(row) if row is not None else None
+
     def ranked_transformations(self) -> list[TransformationRanking]:
         with self._connection() as connection:
             rows = connection.execute(

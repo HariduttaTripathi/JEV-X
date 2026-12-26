@@ -16,7 +16,12 @@ import {
 import { executeJIR } from "../../src/compiler/jir/interpreter.js";
 import type { Instruction, JIRProgram } from "../../src/compiler/jir/instruction.js";
 import { verifyJIR } from "../../src/compiler/optimizer/verifier.js";
-import { buildSSA, validateSSA } from "../../src/compiler/ssa/ssa.js";
+import {
+  buildSSA,
+  destroySSA,
+  coalesceDestructedCopies,
+  validateSSA,
+} from "../../src/compiler/ssa/ssa.js";
 
 describe("CFG analysis", () => {
   it("exposes predecessor, successor, reachability, and exit information", () => {
@@ -441,6 +446,156 @@ describe("reusable data-flow analyses", () => {
 });
 
 describe("SSA construction and validation", () => {
+  it("coalesces adjacent repeated assignments without changing the final value", () => {
+    const coalesced = coalesceDestructedCopies({
+      instructions: [
+        { type: "Assign", variable: "x", value: { type: "Constant", value: 1 } },
+        { type: "Assign", variable: "x", value: { type: "Constant", value: 2 } },
+        { type: "Return", value: { type: "Variable", name: "x" } },
+      ],
+    });
+
+    expect(coalesced.instructions).toEqual([
+      { type: "Assign", variable: "x", value: { type: "Constant", value: 2 } },
+      { type: "Return", value: { type: "Variable", name: "x" } },
+    ]);
+  });
+
+  it("destroys branch phi nodes with edge-split copy assignments", () => {
+    const program: JIRProgram = {
+      instructions: [
+        { type: "Assign", variable: "condition", value: { type: "Constant", value: 1 } },
+        {
+          type: "Branch",
+          condition: {
+            operator: "==",
+            left: { type: "Variable", name: "condition" },
+            right: { type: "Constant", value: 1 },
+          },
+          trueTarget: "LEFT",
+          falseTarget: "RIGHT",
+        },
+        { type: "Label", name: "LEFT" },
+        { type: "Assign", variable: "value", value: { type: "Constant", value: 10 } },
+        { type: "Jump", target: "MERGE" },
+        { type: "Label", name: "RIGHT" },
+        { type: "Assign", variable: "value", value: { type: "Constant", value: 20 } },
+        { type: "Jump", target: "MERGE" },
+        { type: "Label", name: "MERGE" },
+        { type: "Return", value: { type: "Variable", name: "value" } },
+      ],
+    };
+
+    const ssa = buildSSA(program);
+    const destroyed = destroySSA(ssa);
+
+    expect(destroyed.copyCount).toBeGreaterThan(0);
+    expect(destroyed.splitBlockCount).toBeGreaterThan(0);
+    expect(destroyed.program.instructions.some(
+      (instruction) => instruction.type === "Phi",
+    )).toBe(false);
+    expect(verifyJIR(destroyed.program, {
+      allowMultipleDefinitions: true,
+    }).valid).toBe(true);
+    expect(executeJIR(destroyed.program)).toEqual(executeJIR(program));
+  });
+
+  it("destroys an irregular critical-edge CFG and coalesces repeated copies", () => {
+    const program: JIRProgram = {
+      instructions: [
+        { type: "Assign", variable: "c", value: { type: "Constant", value: 1 } },
+        {
+          type: "Branch",
+          condition: {
+            operator: "==",
+            left: { type: "Variable", name: "c" },
+            right: { type: "Constant", value: 1 },
+          },
+          trueTarget: "MERGE",
+          falseTarget: "LEFT",
+        },
+        { type: "Label", name: "LEFT" },
+        { type: "Assign", variable: "x", value: { type: "Constant", value: 2 } },
+        { type: "Jump", target: "MERGE" },
+        { type: "Label", name: "MERGE" },
+        { type: "Phi", result: "x#merge", incoming: [
+          { blockId: "B1", value: { type: "Constant", value: 1 } },
+          { blockId: "B2", value: { type: "Variable", name: "x" } },
+        ] },
+        { type: "Return", value: { type: "Variable", name: "x#merge" } },
+      ],
+    };
+
+    expect(() => validateSSA(program)).not.toThrow();
+    const destruction = destroySSA(program, { coalesceCopies: true });
+    const coalesced = coalesceDestructedCopies(destruction.program);
+    expect(coalesced.instructions.some(
+      (instruction) => instruction.type === "Phi",
+    )).toBe(false);
+  });
+
+  it("destroys loop phi nodes and preserves backedge behavior", () => {
+    const program: JIRProgram = {
+      instructions: [
+        { type: "Assign", variable: "i", value: { type: "Constant", value: 0 } },
+        { type: "Label", name: "LOOP" },
+        {
+          type: "Branch",
+          condition: {
+            operator: "<",
+            left: { type: "Variable", name: "i" },
+            right: { type: "Constant", value: 3 },
+          },
+          trueTarget: "BODY",
+          falseTarget: "END",
+        },
+        { type: "Label", name: "BODY" },
+        {
+          type: "Binary",
+          result: "i",
+          operator: "+",
+          left: { type: "Variable", name: "i" },
+          right: { type: "Constant", value: 1 },
+        },
+        { type: "Jump", target: "LOOP" },
+        { type: "Label", name: "END" },
+        { type: "Return", value: { type: "Variable", name: "i" } },
+      ],
+    };
+
+    const ssa = buildSSA(program);
+    const destroyed = destroySSA(ssa);
+
+    expect(destroyed.program.instructions.some(
+      (instruction) => instruction.type === "Phi",
+    )).toBe(false);
+    expect(executeJIR(destroyed.program)).toEqual(executeJIR(program));
+  });
+
+  it("prunes unreachable blocks before constructing SSA", () => {
+    const program: JIRProgram = {
+      instructions: [
+        { type: "Assign", variable: "x", value: { type: "Constant", value: 1 } },
+        { type: "Jump", target: "LIVE" },
+        { type: "Label", name: "DEAD" },
+        { type: "Assign", variable: "x", value: { type: "Constant", value: 99 } },
+        { type: "Return", value: { type: "Variable", name: "x" } },
+        { type: "Label", name: "LIVE" },
+        { type: "Return", value: { type: "Variable", name: "x" } },
+      ],
+    };
+
+    const ssa = buildSSA(program);
+    expect(ssa.instructions.some((instruction) =>
+      instruction.type === "Assign" &&
+      instruction.variable === "x" &&
+      instruction.value.type === "Constant" &&
+      instruction.value.value === 99,
+    )).toBe(false);
+    expect(validateSSA(ssa)).toEqual([]);
+    expect(executeJIR(ssa)).toEqual(executeJIR(program));
+  });
+
   it("inserts a phi at a branch merge and preserves execution", () => {
     const program: JIRProgram = {
       instructions: [

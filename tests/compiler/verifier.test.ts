@@ -82,6 +82,37 @@ describe("JIR verifier", () => {
     });
   });
 
+  it("rejects a mutable JIR use that is undefined on a CFG path", () => {
+    const program: JIRProgram = {
+      instructions: [
+        {
+          type: "Branch",
+          condition: {
+            operator: "==",
+            left: { type: "Constant", value: 1 },
+            right: { type: "Constant", value: 1 },
+          },
+          trueTarget: "ASSIGNED",
+          falseTarget: "UNASSIGNED",
+        },
+        { type: "Label", name: "ASSIGNED" },
+        { type: "Assign", variable: "x", value: { type: "Constant", value: 1 } },
+        { type: "Jump", target: "MERGE" },
+        { type: "Label", name: "UNASSIGNED" },
+        { type: "Jump", target: "MERGE" },
+        { type: "Label", name: "MERGE" },
+        { type: "Return", value: { type: "Variable", name: "x" } },
+      ],
+    };
+
+    const result = verifyJIR(program, { allowMultipleDefinitions: true });
+
+    expect(result.valid).toBe(false);
+    expect(result.errors.join("\n")).toContain(
+      'uses variable "x" before it is definitely assigned',
+    );
+  });
+
   it("rejects unsupported operators", () => {
     const malformed = {
       instructions: [

@@ -8,6 +8,41 @@ import { optimizeSource } from "../../src/compiler/optimizer/pipeline.js";
 import { executeJIR } from "../../src/compiler/jir/interpreter.js";
 
 describe("JEV-X JIR interpreter", () => {
+  it("executes if/else assignments", () => {
+    const jir = lowerToJIR(compile(
+      "let x = 0; if (x < 1) { x = 7; } else { x = 9; } return x;",
+    ));
+    expect(executeJIR(jir)).toEqual({ returned: true, value: 7 });
+  });
+
+  it("executes while loops and assignments", () => {
+    const jir = lowerToJIR(compile(
+      "let x = 0; while (x < 3) { x = x + 1; } return x;",
+    ));
+    expect(executeJIR(jir)).toEqual({ returned: true, value: 3 });
+  });
+
+  it("uses block-scoped declarations without leaking shadowed names", () => {
+    const jir = lowerToJIR(compile(
+      "let x = 1; { let x = 4; x = 5; } return x;",
+    ));
+    expect(executeJIR(jir)).toEqual({ returned: true, value: 1 });
+  });
+
+  it("executes nested loops and nested conditionals", () => {
+    const jir = lowerToJIR(compile(
+      "let i = 0; let total = 0; while (i < 2) { let j = 0; while (j < 2) { if (j == 1) { total = total + 10; } else { total = total + 1; } j = j + 1; } i = i + 1; } return total;",
+    ));
+    expect(executeJIR(jir)).toEqual({ returned: true, value: 22 });
+  });
+
+  it("stops an infinite loop through the execution-step safeguard", () => {
+    const jir = lowerToJIR(compile(
+      "let x = 0; while (x == 0) { x = 0; } return x;",
+    ));
+    expect(() => executeJIR(jir)).toThrow(/100000 steps|infinite loop/i);
+  });
+
   it("executes arithmetic expressions", () => {
     const ast = compile("let x = 10 + 20; return x;");
     const jir = lowerToJIR(ast);

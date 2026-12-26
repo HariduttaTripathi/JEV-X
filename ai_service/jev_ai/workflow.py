@@ -333,16 +333,36 @@ class OptimizationWorkflow:
 
     def _decide(self, state: WorkflowState) -> dict[str, object]:
         benchmark = state.get("benchmark")
-        beneficial = benchmark is not None and benchmark.beneficial
+        beneficial = (
+            benchmark is not None
+            and benchmark.beneficial
+            and benchmark.meets_acceptance_criteria is True
+        )
         accepted = (
             state.get("verified", False)
             and state.get("equivalent", False)
             and beneficial
         )
         if accepted:
-            reason = "Candidate passed compiler verification, equivalence, and benchmark gates."
-        elif benchmark is not None and not beneficial:
-            reason = "Candidate was verified and equivalent but did not improve measured runtime."
+            reason = (
+                "Candidate passed compiler verification, equivalence, "
+                "and benchmark gates."
+            )
+        elif benchmark is not None and not benchmark.beneficial:
+            reason = (
+                "Candidate was verified and equivalent but did not improve "
+                "measured runtime."
+            )
+        elif benchmark is not None and not benchmark.meets_acceptance_criteria:
+            reason = (
+                "Candidate was verified and equivalent but did not meet "
+                "the benchmark quality policy"
+                + (
+                    ": " + benchmark.acceptance_reason
+                    if benchmark.acceptance_reason
+                    else "."
+                )
+            )
         else:
             reason = state.get("reason", "Candidate did not pass all acceptance gates.")
         return {
@@ -372,6 +392,11 @@ class OptimizationWorkflow:
             reason = "Candidate failed differential-equivalence checks."
         elif benchmark is not None and not benchmark.beneficial:
             reason = "Candidate did not improve measured runtime."
+        elif (
+            benchmark is not None
+            and benchmark.meets_acceptance_criteria is not True
+        ):
+            reason = "Candidate did not meet the benchmark quality policy."
         elif state.get("selected") is None:
             reason = "No supported optimization opportunity was found."
         else:

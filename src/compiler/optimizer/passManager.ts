@@ -33,7 +33,9 @@ export interface OptimizationPassManagerOptions {
 }
 
 function verifyProgram(program: JIRProgram, context: string): void {
-  const verification = verifyJIR(program);
+  const verification = verifyJIR(program, {
+    allowMultipleDefinitions: true,
+  });
   if (!verification.valid) {
     throw new Error(
       `${context}: ${verification.errors.join(" ")}`,

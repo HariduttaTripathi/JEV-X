@@ -1,6 +1,7 @@
 export type TokenType =
   | "LET"
   | "RETURN"
+  | "WHILE"
   | "IF"
   | "ELSE"
   | "IDENTIFIER"

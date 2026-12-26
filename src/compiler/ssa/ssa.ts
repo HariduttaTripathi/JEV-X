@@ -23,6 +23,12 @@ export interface SSAProgram extends JIRProgram {
   phiNodes: SSAPhiNode[];
 }
 
+export interface SSADestructionResult {
+  program: JIRProgram;
+  copyCount: number;
+  splitBlockCount: number;
+}
+
 function getDefinition(instruction: Instruction): string | undefined {
   if (instruction.type === "Assign") {
     return instruction.variable;
@@ -90,16 +96,30 @@ function mapOperands(
 }
 
 export function buildSSA(program: JIRProgram): SSAProgram {
-  const cfg = buildCFG(program.instructions);
-  const cfgErrors = validateCFG(cfg);
+  let cfg = buildCFG(program.instructions);
+  let cfgErrors = validateCFG(cfg);
   if (cfgErrors.length > 0) {
     throw new Error(`Cannot construct SSA: ${cfgErrors.join(" ")}`);
   }
 
   if (cfg.unreachableBlockIds.length > 0) {
-    throw new Error(
-      `Cannot construct SSA while unreachable blocks remain: ${cfg.unreachableBlockIds.join(", ")}.`,
-    );
+    const reachableBlocks = new Set(cfg.reachableBlockIds);
+    const reachableInstructions = cfg.blocks
+      .filter((block) => reachableBlocks.has(block.id))
+      .flatMap((block) => block.instructions);
+    program = { instructions: reachableInstructions };
+    cfg = buildCFG(program.instructions);
+    cfgErrors = validateCFG(cfg);
+    if (cfgErrors.length > 0) {
+      throw new Error(
+        `Cannot construct SSA after unreachable-code removal: ${cfgErrors.join(" ")}`,
+      );
+    }
+    if (cfg.unreachableBlockIds.length > 0) {
+      throw new Error(
+        "Cannot construct SSA because unreachable code remains after pruning.",
+      );
+    }
   }
 
   if (program.instructions.some((instruction) => instruction.type === "Phi")) {
@@ -328,6 +348,200 @@ export function buildSSA(program: JIRProgram): SSAProgram {
       entries.map(({ phi }) => phi),
     ),
   };
+}
+
+export function destroySSA(
+  program: JIRProgram,
+  options: { coalesceCopies?: boolean } = {},
+): SSADestructionResult {
+  const errors = validateSSA(program);
+  if (errors.length > 0) {
+    throw new Error(`Cannot destroy SSA: ${errors.join(" ")}`);
+  }
+
+  const graph = buildCFG(program.instructions);
+  const blockByLabel = new Map<string, string>();
+  for (const block of graph.blocks) {
+    const label = block.instructions.find(
+      (instruction) => instruction.type === "Label",
+    );
+    if (label?.type === "Label") {
+      blockByLabel.set(label.name, block.id);
+    }
+  }
+
+  const splitCountByEdge = new Map<string, number>();
+  const splitBlocks = new Map<string, Instruction[]>();
+  const edgeSplitLabels = new Map<string, string>();
+  let copyCount = 0;
+  let splitBlockCount = 0;
+
+  const getBlockLabel = (blockId: string): string | undefined =>
+    [...blockByLabel].find(([, id]) => id === blockId)?.[0];
+
+  for (const block of graph.blocks) {
+    for (const instruction of block.instructions) {
+      if (instruction.type !== "Phi") {
+        continue;
+      }
+
+      for (const incoming of instruction.incoming) {
+        const edgeKey = `${incoming.blockId}\u0000${block.id}`;
+        let splitLabel = edgeSplitLabels.get(edgeKey);
+        if (!splitLabel) {
+          splitBlockCount++;
+          splitLabel = `SSA_DESTROY_${splitBlockCount}`;
+          edgeSplitLabels.set(edgeKey, splitLabel);
+          splitCountByEdge.set(edgeKey, 0);
+          splitBlocks.set(splitLabel, [
+            { type: "Label", name: splitLabel },
+          ]);
+        }
+
+        const split = splitBlocks.get(splitLabel);
+        if (split) {
+          split.push({
+            type: "Assign",
+            variable: instruction.result,
+            value: incoming.value,
+          });
+          copyCount++;
+          splitCountByEdge.set(
+            edgeKey,
+            (splitCountByEdge.get(edgeKey) ?? 0) + 1,
+          );
+        }
+      }
+    }
+  }
+
+  if (splitBlockCount === 0) {
+    const phiFree = program.instructions.filter(
+      (instruction) => instruction.type !== "Phi",
+    );
+    return {
+      program: {
+        instructions: options.coalesceCopies
+          ? coalesceDestructedCopies({ instructions: phiFree }).instructions
+          : phiFree,
+      },
+      copyCount: 0,
+      splitBlockCount: 0,
+    };
+  }
+
+  const rewritten: Instruction[] = [];
+
+  for (const block of graph.blocks) {
+    for (const instruction of block.instructions) {
+      if (instruction.type === "Phi") {
+        continue;
+      }
+
+      if (
+        instruction.type === "Jump" ||
+        instruction.type === "Branch"
+      ) {
+        const remapTarget = (target: string): string => {
+          const targetBlockId = blockByLabel.get(target);
+          if (!targetBlockId) {
+            return target;
+          }
+          const edgeKey = `${block.id}\u0000${targetBlockId}`;
+          return edgeSplitLabels.get(edgeKey) ?? target;
+        };
+
+        if (instruction.type === "Jump") {
+          rewritten.push({
+            ...instruction,
+            target: remapTarget(instruction.target),
+          });
+        } else {
+          rewritten.push({
+            ...instruction,
+            trueTarget: remapTarget(instruction.trueTarget),
+            falseTarget: remapTarget(instruction.falseTarget),
+          });
+        }
+        continue;
+      }
+
+      rewritten.push(instruction);
+    }
+
+    const successorIds = graph.successors[block.id] ?? [];
+    if (successorIds.length === 1) {
+      const successorId = successorIds[0];
+      if (successorId) {
+        const edgeKey = `${block.id}\u0000${successorId}`;
+        const splitLabel = edgeSplitLabels.get(edgeKey);
+        if (
+          splitLabel &&
+          block.instructions.at(-1)?.type !== "Return" &&
+          block.instructions.at(-1)?.type !== "Jump" &&
+          block.instructions.at(-1)?.type !== "Branch"
+        ) {
+          rewritten.push({
+            type: "Jump",
+            target: splitLabel,
+          });
+        }
+      }
+    }
+  }
+
+  for (const [splitLabel, instructions] of splitBlocks) {
+    const splitEdge = [...edgeSplitLabels].find(([, label]) => label === splitLabel);
+    const targetBlockId = splitEdge
+      ? splitEdge[0].split("\u0000")[1]
+      : undefined;
+    const targetLabel = targetBlockId
+      ? getBlockLabel(targetBlockId)
+      : undefined;
+    if (targetLabel) {
+      instructions.push({
+        type: "Jump",
+        target: targetLabel,
+      });
+    }
+    const targetIndex = rewritten.findIndex((instruction) =>
+      instruction.type === "Label" &&
+      instruction.name === targetLabel,
+    );
+    if (targetIndex >= 0) {
+      rewritten.splice(targetIndex, 0, ...instructions);
+    } else {
+      rewritten.push(...instructions);
+    }
+  }
+
+  const destroyed = { instructions: rewritten };
+  return {
+    program: options.coalesceCopies
+      ? coalesceDestructedCopies(destroyed)
+      : destroyed,
+    copyCount,
+    splitBlockCount,
+  };
+}
+
+export function coalesceDestructedCopies(
+  program: JIRProgram,
+): JIRProgram {
+  const instructions: Instruction[] = [];
+  for (const instruction of program.instructions) {
+    const previous = instructions.at(-1);
+    if (
+      instruction.type === "Assign" &&
+      previous?.type === "Assign" &&
+      previous.variable === instruction.variable
+    ) {
+      instructions[instructions.length - 1] = instruction;
+      continue;
+    }
+    instructions.push(instruction);
+  }
+  return { instructions };
 }
 
 export function validateSSA(program: JIRProgram): string[] {

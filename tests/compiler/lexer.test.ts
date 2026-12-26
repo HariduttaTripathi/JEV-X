@@ -46,6 +46,15 @@ describe("JevLang lexer", () => {
       .map(t => t.type)).toEqual(["EQUALS", "EQUAL_EQUAL"]);
   });
 
+  it("recognizes while and control-flow delimiters", () => {
+    expect(tokenize("while (x < 3) { x = x + 1; }").map(t => t.type))
+      .toEqual([
+        "WHILE", "LPAREN", "IDENTIFIER", "LESS", "INTEGER",
+        "RPAREN", "LBRACE", "IDENTIFIER", "EQUALS", "IDENTIFIER",
+        "PLUS", "INTEGER", "SEMICOLON", "RBRACE", "EOF",
+      ]);
+  });
+
   it("rejects an unsupported character", () => {
     expect(() => tokenize("let x = @;")).toThrow(/Unexpected character/);
   });

@@ -2,7 +2,9 @@
 import { compile } from "../compile.js";
 import { lowerToJIR } from "../jir/lower.js";
 import { executeJIR } from "../jir/interpreter.js";
-import { benchmarkJIRComparison } from "../benchmark/benchmark.js";
+import {
+  benchmarkJIRComparison,
+} from "../benchmark/benchmark.js";
 import { createOptimizationReport } from "../diagnostics/report.js";
 import {
   createOptimizationStatistics,
@@ -29,18 +31,19 @@ export function optimizeSource(source: string): OptimizationResult {
 
   // Step 3: Check whether the optimized candidate can be accepted.
   const acceptance = evaluateAcceptance(original, candidate);
+  const finalAcceptance = acceptance;
 
   // Keep the original program if the candidate is rejected.
-  const optimized = acceptance.accepted ? candidate : original;
+  const optimized = finalAcceptance.accepted ? candidate : original;
 
   // Step 4: Execute both versions to compare their results.
   const originalExecution = executeJIR(original);
   const optimizedExecution = executeJIR(optimized);
 
-  const appliedRules = acceptance.accepted
+  const appliedRules = finalAcceptance.accepted
     ? passResult.appliedRules
     : [];
-  const appliedPasses = acceptance.accepted
+  const appliedPasses = finalAcceptance.accepted
     ? passResult.appliedPasses
     : [];
 
@@ -50,8 +53,8 @@ export function optimizeSource(source: string): OptimizationResult {
     optimized,
     originalExecution,
     optimizedExecution,
-    accepted: acceptance.accepted,
-    reason: acceptance.reason,
+    accepted: finalAcceptance.accepted,
+    reason: finalAcceptance.reason,
     appliedRules,
   });
 

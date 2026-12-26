@@ -6,7 +6,19 @@ import type {
 } from "../parser/ast.js";
 
 export function analyze(program: Program): void {
-  const declaredVariables = new Set<string>();
+  const scopes: Array<Set<string>> = [new Set()];
+
+  function isDeclared(name: string): boolean {
+    return scopes.some((scope) => scope.has(name));
+  }
+
+  function declare(name: string): void {
+    const current = scopes.at(-1)!;
+    if (current.has(name)) {
+      throw new Error(`Variable '${name}' is already declared`);
+    }
+    current.add(name);
+  }
 
   function analyzeExpression(expression: Expression): void {
     if (expression.type === "IntegerLiteral") {
@@ -14,7 +26,7 @@ export function analyze(program: Program): void {
     }
 
     if (expression.type === "Identifier") {
-      if (!declaredVariables.has(expression.name)) {
+      if (!isDeclared(expression.name)) {
         throw new Error(
           `Variable '${expression.name}' is not declared`,
         );
@@ -27,18 +39,53 @@ export function analyze(program: Program): void {
       analyzeExpression(expression.left);
       analyzeExpression(expression.right);
     }
+
+    if (expression.type === "ComparisonExpression") {
+      analyzeExpression(expression.left);
+      analyzeExpression(expression.right);
+    }
   }
 
   function analyzeStatement(statement: Statement): void {
     if (statement.type === "VariableDeclaration") {
-      if (declaredVariables.has(statement.name)) {
-        throw new Error(
-          `Variable '${statement.name}' is already declared`,
-        );
+      const current = scopes.at(-1)!;
+      if (current.has(statement.name)) {
+        throw new Error(`Variable '${statement.name}' is already declared`);
       }
-
       analyzeExpression(statement.initializer);
-      declaredVariables.add(statement.name);
+      declare(statement.name);
+      return;
+    }
+
+    if (statement.type === "AssignmentStatement") {
+      if (!isDeclared(statement.name)) {
+        throw new Error(`Variable '${statement.name}' is not declared`);
+      }
+      analyzeExpression(statement.value);
+      return;
+    }
+
+    if (statement.type === "BlockStatement") {
+      scopes.push(new Set());
+      for (const child of statement.body) {
+        analyzeStatement(child);
+      }
+      scopes.pop();
+      return;
+    }
+
+    if (statement.type === "IfStatement") {
+      analyzeExpression(statement.condition);
+      analyzeStatement(statement.thenBody);
+      if (statement.elseBody) {
+        analyzeStatement(statement.elseBody);
+      }
+      return;
+    }
+
+    if (statement.type === "WhileStatement") {
+      analyzeExpression(statement.condition);
+      analyzeStatement(statement.body);
       return;
     }
 

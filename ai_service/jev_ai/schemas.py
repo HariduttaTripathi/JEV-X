@@ -250,6 +250,12 @@ class BenchmarkResult(StrictModel):
     candidate_ms: FiniteNumber
     beneficial: bool
     methodology: StrictStr
+    candidate_wins: StrictInt | None = None
+    candidate_win_rate: FiniteNumber | None = None
+    meets_acceptance_criteria: bool | None = None
+    acceptance_reason: StrictStr | None = None
+    coefficient_of_variation: FiniteNumber | None = None
+    outlier_count: StrictInt | None = None
 
     @model_validator(mode="after")
     def validate_measurements(self) -> BenchmarkResult:

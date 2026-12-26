@@ -40,4 +40,20 @@ describe("JevLang semantic analyzer", () => {
       "Variable 'y' is not declared",
     );
   });
+
+  it("supports block scope and rejects undeclared assignments", () => {
+    expect(() => analyze(parse(tokenize(
+      "let x = 1; { let x = 2; x = 3; } x = 4;",
+    )))).not.toThrow();
+
+    expect(() => analyze(parse(tokenize("x = 1;")))).toThrow(
+      "Variable 'x' is not declared",
+    );
+  });
+
+  it("rejects duplicate declarations within the same block", () => {
+    expect(() => analyze(parse(tokenize(
+      "{ let x = 1; let x = 2; }",
+    )))).toThrow("Variable 'x' is already declared");
+  });
 });

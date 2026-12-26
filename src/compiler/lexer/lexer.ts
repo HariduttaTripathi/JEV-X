@@ -4,6 +4,7 @@ import type { Token, TokenType } from "./token.js";
 const KEYWORDS: Record<string, TokenType> = {
   let: "LET",
   return: "RETURN",
+  while: "WHILE",
   if: "IF",
   else: "ELSE",
 };

@@ -15,6 +15,46 @@ from .workflow import OptimizationWorkflow
 
 def main() -> int:
     settings = load_settings()
+    if "--experiments" in sys.argv:
+        experiment_store = SQLiteExperimentStore(settings.experiment_db)
+        limit = 50
+        if len(sys.argv) >= 3:
+            try:
+                limit = int(sys.argv[2])
+            except ValueError:
+                print(
+                    json.dumps({"error": "Invalid experiment limit."}),
+                    file=sys.stderr,
+                )
+                return 2
+        print(
+            json.dumps(
+                [
+                    record.model_dump(mode="json")
+                    for record in experiment_store.recent(limit)
+                ],
+                allow_nan=False,
+            ),
+            flush=True,
+        )
+        return 0
+    if "--experiment" in sys.argv:
+        experiment_store = SQLiteExperimentStore(settings.experiment_db)
+        if len(sys.argv) < 3:
+            print(
+                json.dumps({"error": "Experiment ID is required."}),
+                file=sys.stderr,
+            )
+            return 2
+        record = experiment_store.get(sys.argv[2])
+        print(
+            json.dumps(
+                record.model_dump(mode="json") if record else None,
+                allow_nan=False,
+            ),
+            flush=True,
+        )
+        return 0
     provider = (
         DeterministicMockProvider()
         if settings.mode == "mock"

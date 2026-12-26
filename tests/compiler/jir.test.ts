@@ -27,4 +27,33 @@ describe("JEV-X JIR lowering", () => {
       },
     ]);
   });
+
+  it("lowers if/else and assignments to CFG instructions", () => {
+    const ast = compile(
+      "let x = 0; if (x < 3) { x = 1; } else { x = 2; } return x;",
+    );
+    const jir = lowerToJIR(ast);
+
+    expect(jir.instructions.some((instruction) => instruction.type === "Branch"))
+      .toBe(true);
+    expect(jir.instructions.some((instruction) => instruction.type === "Label"))
+      .toBe(true);
+    expect(jir.instructions.some((instruction) =>
+      instruction.type === "Assign" &&
+      instruction.variable === "x" &&
+      instruction.value.type === "Constant",
+    )).toBe(true);
+  });
+
+  it("lowers while loops to back-edge CFG instructions", () => {
+    const ast = compile(
+      "let x = 0; while (x < 3) { x = x + 1; } return x;",
+    );
+    const jir = lowerToJIR(ast);
+
+    expect(jir.instructions.some((instruction) => instruction.type === "Branch"))
+      .toBe(true);
+    expect(jir.instructions.some((instruction) => instruction.type === "Jump"))
+      .toBe(true);
+  });
 });

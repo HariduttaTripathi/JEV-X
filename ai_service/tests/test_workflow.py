@@ -94,6 +94,14 @@ class PassingCompiler:
             candidate_ms=5 if self.beneficial else 10,
             beneficial=self.beneficial,
             methodology="Deterministic test measurement.",
+            candidate_wins=7 if self.beneficial else 0,
+            candidate_win_rate=1.0 if self.beneficial else 0.0,
+            meets_acceptance_criteria=self.beneficial,
+            acceptance_reason=(
+                "Paired measurements meet the benchmark quality policy."
+                if self.beneficial
+                else "candidate wins are below 80%"
+            ),
         )
 
 
@@ -241,6 +249,46 @@ def test_workflow_rejects_unbeneficial_candidate() -> None:
     assert outcome.equivalent is True
     assert outcome.beneficial is False
     assert "did not improve measured runtime" in outcome.reason
+    assert recorder.records[0].accepted is False
+
+
+def test_workflow_rejects_statistically_unreliable_benchmark() -> None:
+    request = request_with_constant_expression()
+    recorder = MemoryRecorder()
+
+    class UnreliablePassingCompiler(PassingCompiler):
+        def benchmark_candidate(
+            self,
+            request_id,
+            original,
+            candidate,
+        ) -> BenchmarkResult:
+            self.benchmark_calls += 1
+            return BenchmarkResult(
+                baseline_ms=10,
+                candidate_ms=9,
+                beneficial=True,
+                methodology="Test measurement with insufficient evidence.",
+                candidate_wins=4,
+                candidate_win_rate=4 / 7,
+                meets_acceptance_criteria=False,
+                acceptance_reason="candidate wins are below 80%",
+            )
+
+    compiler = UnreliablePassingCompiler()
+    workflow = OptimizationWorkflow(
+        provider=DeterministicMockProvider(),
+        compiler=compiler,
+        recorder=recorder,
+    )
+
+    outcome = workflow.run(request)
+
+    assert outcome.accepted is False
+    assert outcome.verified is True
+    assert outcome.equivalent is True
+    assert outcome.beneficial is False
+    assert "benchmark quality policy" in outcome.reason
     assert recorder.records[0].accepted is False
 
 

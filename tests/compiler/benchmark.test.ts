@@ -5,6 +5,8 @@ import { lowerToJIR } from "../../src/compiler/jir/lower.js";
 import {
   benchmarkJIR,
   benchmarkJIRComparison,
+  benchmarkJavaScriptComparison,
+  benchmarkJIRWorkloads,
 } from "../../src/compiler/benchmark/benchmark.js";
 
 describe("JEV-X benchmark engine", () => {
@@ -59,6 +61,13 @@ describe("JEV-X benchmark engine", () => {
     expect(result.beneficial).toBe(
       result.candidate.executionTimeMs < result.baseline.executionTimeMs,
     );
+    expect(result.candidateWins).toBeGreaterThanOrEqual(0);
+    expect(result.candidateWinRate).toBeGreaterThanOrEqual(0);
+    expect(result.candidateWinRate).toBeLessThanOrEqual(1);
+    expect(result.acceptanceReason.length).toBeGreaterThan(0);
+    expect(result.methodology).toContain("7 samples");
+    expect(result.coefficientOfVariation).toBeGreaterThanOrEqual(0);
+    expect(result.outlierCount).toBeGreaterThanOrEqual(0);
     expect(result.methodology).toContain("Alternating paired");
   });
 
@@ -83,6 +92,73 @@ describe("JEV-X benchmark engine", () => {
     expect(() => benchmarkJIR(jir, 0)).toThrow(
       "Iterations must be a positive integer.",
     );
+  });
+
+  it("marks comparisons with fewer than seven paired samples unreliable", () => {
+    const original = lowerToJIR(compile("let x = 10 + 20; return x;"));
+    const optimized = lowerToJIR(compile("return 30;"));
+    const result = benchmarkJIRComparison(original, optimized, {
+      iterations: 25,
+      samples: 4,
+      warmupIterations: 5,
+    });
+
+    expect(result.meetsAcceptanceCriteria).toBe(false);
+    expect(result.acceptanceReason).toContain("at least 7");
+  });
+
+  it("reports confidence statistics for paired measurements", () => {
+    const original = lowerToJIR(compile("let x = 10 + 20; return x;"));
+    const optimized = lowerToJIR(compile("return 30;"));
+    const result = benchmarkJIRComparison(original, optimized, {
+      iterations: 25,
+      samples: 7,
+      warmupIterations: 5,
+    });
+    expect(result.coefficientOfVariation).toBeGreaterThanOrEqual(0);
+    expect(result.outlierCount).toBeGreaterThanOrEqual(0);
+  });
+
+  it("runs a named workload suite", () => {
+    const straightBaseline = lowerToJIR(compile("return 10;"));
+    const straightCandidate = lowerToJIR(compile("return 10;"));
+    const branchBaseline = lowerToJIR(compile(
+      "let x = 1; if (x == 1) { return 2; } else { return 3; }",
+    ));
+    const branchCandidate = lowerToJIR(compile("return 2;"));
+    const loopBaseline = lowerToJIR(compile(
+      "let i = 0; while (i < 3) { i = i + 1; } return i;",
+    ));
+    const loopCandidate = lowerToJIR(compile("return 3;"));
+
+    const workloads = benchmarkJIRWorkloads([
+      { name: "straight-line", baseline: straightBaseline, candidate: straightCandidate },
+      { name: "branch", baseline: branchBaseline, candidate: branchCandidate },
+      { name: "loop", baseline: loopBaseline, candidate: loopCandidate },
+    ], { iterations: 10, samples: 7, warmupIterations: 5 });
+
+    expect(workloads.map((workload) => workload.name)).toEqual([
+      "straight-line",
+      "branch",
+      "loop",
+    ]);
+  });
+
+  it("benchmarks generated JavaScript with code-size metadata", () => {
+    const original = lowerToJIR(compile("let x = 10 + 20; return x;"));
+    const optimized = lowerToJIR(compile("return 30;"));
+    const result = benchmarkJavaScriptComparison(original, optimized, {
+      iterations: 10,
+      samples: 7,
+      warmupIterations: 10,
+    });
+
+    expect(result.baselineMs).toBeGreaterThanOrEqual(0);
+    expect(result.candidateMs).toBeGreaterThanOrEqual(0);
+    expect(result.baselineCodeSizeBytes).toBeGreaterThan(0);
+    expect(result.candidateCodeSizeBytes).toBeGreaterThan(0);
+    expect(result.candidateWinRate).toBeGreaterThanOrEqual(0);
+    expect(result.methodology).toContain("generated-JavaScript");
   });
 
   it("bounds sample and warmup configuration", () => {
